@@ -4,6 +4,12 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  const existingAdmins = await prisma.adminUser.count();
+  if (existingAdmins > 0) {
+    console.log("Database sudah memiliki admin & data awal (skip seed).");
+    return;
+  }
+
   const passwordHash = await bcrypt.hash("admin123", 10);
   await prisma.adminUser.upsert({
     where: { email: "admin@bimbel.local" },
