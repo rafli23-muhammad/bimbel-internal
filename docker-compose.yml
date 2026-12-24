@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bimbel-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bimbel
+      POSTGRES_PASSWORD: bimbel_dev_password
+      POSTGRES_DB: bimbel_internal
+    ports:
+      - "5433:5432"
+    volumes:
+      - bimbel_pgdata:/var/lib/postgresql/data
+
+volumes:
+  bimbel_pgdata:

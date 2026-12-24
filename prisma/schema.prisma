@@ -1,0 +1,477 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum ProgramType {
+  PRIVAT
+  HOME_PRIVAT
+  KELOMPOK
+  CLASSICAL
+}
+
+enum EducationLevel {
+  TK
+  SD
+  SMP
+  SMA
+  UTBK
+  ALUMNI
+}
+
+enum RegistrationStatus {
+  PENDING   // Menunggu Verifikasi
+  APPROVED  // Diterima -> masuk Master Siswa
+  REJECTED  // Ditolak
+}
+
+enum StudentStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+}
+
+enum ScheduleMode {
+  REGULAR // Jadwal Tetap
+  EXAM    // Jadwal Ujian
+}
+
+enum AttendanceStatus {
+  HADIR
+  ALFA
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum PayrollStatus {
+  DRAFT
+  PAID
+}
+
+enum CashFlowType {
+  INCOME
+  EXPENSE
+}
+
+enum CashFlowCategory {
+  REGISTRATION
+  TUITION
+  TUTOR_PAYROLL
+  OPERATIONAL
+  OTHER
+}
+
+enum WaMessageType {
+  REGISTRATION_RECEIVED
+  REGISTRATION_APPROVED
+  INVOICE
+  REMINDER
+  LEARNING_REPORT
+}
+
+enum WaDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// ==========================================
+// AUTH ADMIN & MASTER REFERENSI
+// ==========================================
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model UploadedAsset {
+  id        String   @id @default(cuid())
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+}
+
+model Subject {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  isActive    Boolean      @default(true)
+  schedules   Schedule[]
+  attendances Attendance[]
+}
+
+model Room {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  capacity  Int?
+  isActive  Boolean    @default(true)
+  schedules Schedule[]
+}
+
+// Penyesuaian tarif Home Privat berdasarkan jarak rumah siswa
+model DistanceTier {
+  id            String         @id @default(cuid())
+  label         String         @unique // mis. "0 - 3 km", "3 - 7 km", "> 7 km"
+  minKm         Int
+  maxKm         Int?
+  tutorBonusFee Int            @default(0) // tambahan honor tentor per sesi
+  studentExtra  Int            @default(0) // tambahan tagihan siswa per sesi (opsional)
+  isActive      Boolean        @default(true)
+  students      Student[]
+  registrations Registration[]
+}
+
+// Metode pembayaran yang dapat diatur admin (Transfer Bank, QRIS, Cash)
+model PaymentChannel {
+  id            String         @id @default(cuid())
+  name          String
+  type          PaymentMethod
+  accountName   String?
+  accountNumber String?
+  qrisImageUrl  String?
+  instructions  String?
+  isActive      Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  registrations Registration[]
+}
+
+// ==========================================
+// 1. PENDAFTARAN, MASTER SISWA & KELOMPOK
+// ==========================================
+
+model Registration {
+  id                String             @id @default(cuid())
+  studentName       String
+  address           String
+  studentWa         String
+  parentWa          String
+  schoolName        String
+  educationLevel    EducationLevel
+  gradeNumber       Int?
+  program           ProgramType
+  studyGroupId      String?
+  distanceTierId    String?
+  paymentMethod     PaymentMethod
+  paymentChannelId  String?
+  registrationFee   Int                @default(0)
+  paymentProofUrl   String?
+  status            RegistrationStatus @default(PENDING)
+  rejectionReason   String?
+  verifiedAt        DateTime?
+  approvedStudentId String?            @unique
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  studyGroup      StudyGroup?          @relation(fields: [studyGroupId], references: [id])
+  distanceTier    DistanceTier?        @relation(fields: [distanceTierId], references: [id])
+  paymentChannel  PaymentChannel?      @relation(fields: [paymentChannelId], references: [id])
+  approvedStudent Student?             @relation(fields: [approvedStudentId], references: [id])
+  cashFlow        CashFlowTransaction?
+
+  @@index([status, createdAt])
+}
+
+model Student {
+  id             String         @id @default(cuid())
+  fullName       String
+  address        String
+  studentWa      String
+  parentWa       String
+  schoolName     String
+  educationLevel EducationLevel
+  gradeNumber    Int?
+  program        ProgramType
+  distanceTierId String?
+  status         StudentStatus  @default(ACTIVE)
+  joinedAt       DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  distanceTier      DistanceTier?           @relation(fields: [distanceTierId], references: [id])
+  registration      Registration?
+  groupMemberships  StudyGroupMember[]
+  schedules         Schedule[]
+  attendanceRecords AttendanceParticipant[]
+  invoices          StudentInvoice[]
+  waLogs            WaNotificationLog[]
+
+  @@index([status, educationLevel])
+}
+
+model StudyGroup {
+  id             String         @id @default(cuid())
+  name           String         @unique
+  program        ProgramType    @default(KELOMPOK)
+  educationLevel EducationLevel
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+
+  registrations Registration[]
+  members       StudyGroupMember[]
+  schedules     Schedule[]
+  attendances   Attendance[]
+}
+
+model StudyGroupMember {
+  id           String   @id @default(cuid())
+  studyGroupId String
+  studentId    String
+  joinedAt     DateTime @default(now())
+
+  studyGroup StudyGroup @relation(fields: [studyGroupId], references: [id], onDelete: Cascade)
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studyGroupId, studentId])
+}
+
+// ==========================================
+// 2. TENTOR & PENJADWALAN ANTI-BENTROK
+// ==========================================
+
+model Tutor {
+  id          String   @id @default(cuid())
+  name        String
+  phoneWa     String
+  accessToken String   @unique @default(cuid()) // token unik untuk link presensi tanpa login
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  schedules   Schedule[]
+  attendances Attendance[]
+  payrolls    TutorPayroll[]
+}
+
+model Schedule {
+  id           String       @id @default(cuid())
+  mode         ScheduleMode @default(REGULAR)
+  tutorId      String
+  subjectId    String
+  roomId       String?
+  studentId    String?
+  studyGroupId String?
+  dayOfWeek    Int          // 1 = Senin ... 7 = Minggu
+  specificDate DateTime?    // opsional khusus mode EXAM berbasis tanggal
+  startMinute  Int          // menit dari 00:00 (mis. 15:30 => 930)
+  endMinute    Int          // menit dari 00:00 (mis. 17:00 => 1020)
+  notes        String?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  tutor      Tutor       @relation(fields: [tutorId], references: [id])
+  subject    Subject     @relation(fields: [subjectId], references: [id])
+  room       Room?       @relation(fields: [roomId], references: [id])
+  student    Student?    @relation(fields: [studentId], references: [id])
+  studyGroup StudyGroup? @relation(fields: [studyGroupId], references: [id])
+
+  @@index([mode, isActive, dayOfWeek, tutorId])
+  @@index([mode, isActive, dayOfWeek, roomId])
+}
+
+// ==========================================
+// 3. PRESENSI TENTOR (TANPA LOGIN) & REKAP
+// ==========================================
+
+model Attendance {
+  id               String           @id @default(cuid())
+  sessionDate      DateTime
+  tutorId          String
+  subjectId        String?
+  program          ProgramType
+  educationLevel   EducationLevel
+  studyGroupId     String?
+  manualTargetName String?
+  durationMinutes  Int              // 60, 90, atau 120
+  status           AttendanceStatus // HADIR / ALFA
+  materialNotes    String?
+  tutorFeeSnapshot Int              @default(0) // honor tentor per sesi (1x walau Kelompok)
+  createdAt        DateTime         @default(now())
+
+  tutor        Tutor                   @relation(fields: [tutorId], references: [id])
+  subject      Subject?                @relation(fields: [subjectId], references: [id])
+  studyGroup   StudyGroup?             @relation(fields: [studyGroupId], references: [id])
+  participants AttendanceParticipant[]
+  payrollItem  TutorPayrollItem?
+
+  @@index([sessionDate, tutorId])
+  @@index([studyGroupId, sessionDate])
+}
+
+model AttendanceParticipant {
+  id                 String           @id @default(cuid())
+  attendanceId       String
+  studentId          String
+  status             AttendanceStatus @default(HADIR)
+  studentFeeSnapshot Int              @default(0)
+
+  attendance  Attendance          @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  student     Student             @relation(fields: [studentId], references: [id])
+  invoiceItem StudentInvoiceItem?
+
+  @@unique([attendanceId, studentId])
+  @@index([studentId])
+}
+
+// ==========================================
+// 4. TARIF DINAMIS, KEUANGAN & PENGGAJIAN
+// ==========================================
+
+model TutorRateRule {
+  id               String           @id @default(cuid())
+  educationLevel   EducationLevel
+  program          ProgramType
+  attendanceStatus AttendanceStatus
+  durationMinutes  Int?             // null = flat per sesi; 60/90/120 jika spesifik durasi
+  amount           Int
+  isActive         Boolean          @default(true)
+
+  @@unique([educationLevel, program, attendanceStatus, durationMinutes])
+}
+
+model StudentRateRule {
+  id              String         @id @default(cuid())
+  educationLevel  EducationLevel
+  program         ProgramType
+  durationMinutes Int?
+  amount          Int
+  isActive        Boolean        @default(true)
+
+  @@unique([educationLevel, program, durationMinutes])
+}
+
+model StudentInvoice {
+  id             String        @id @default(cuid())
+  invoiceNumber  String        @unique
+  studentId      String
+  periodMonth    Int
+  periodYear     Int
+  totalSessions  Int
+  totalAmount    Int
+  paidAmount     Int           @default(0)
+  status         InvoiceStatus @default(UNPAID)
+  dueDate        DateTime
+  lastRemindedAt DateTime?
+  reminderCount  Int           @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  student  Student              @relation(fields: [studentId], references: [id])
+  items    StudentInvoiceItem[]
+  payments StudentPayment[]
+  waLogs   WaNotificationLog[]
+
+  @@unique([studentId, periodMonth, periodYear])
+  @@index([status, dueDate])
+}
+
+model StudentInvoiceItem {
+  id                      String @id @default(cuid())
+  invoiceId               String
+  attendanceParticipantId String @unique
+  amount                  Int
+
+  invoice               StudentInvoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  attendanceParticipant AttendanceParticipant @relation(fields: [attendanceParticipantId], references: [id])
+}
+
+model StudentPayment {
+  id        String        @id @default(cuid())
+  invoiceId String
+  amount    Int
+  method    PaymentMethod
+  proofUrl  String?
+  paidAt    DateTime      @default(now())
+
+  invoice  StudentInvoice       @relation(fields: [invoiceId], references: [id])
+  cashFlow CashFlowTransaction?
+}
+
+model TutorPayroll {
+  id              String        @id @default(cuid())
+  tutorId         String
+  periodMonth     Int
+  periodYear      Int
+  totalSessions   Int
+  baseAmount      Int
+  bonusAmount     Int           @default(0)
+  deductionAmount Int           @default(0)
+  totalAmount     Int
+  status          PayrollStatus @default(DRAFT)
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+
+  tutor    Tutor                @relation(fields: [tutorId], references: [id])
+  items    TutorPayrollItem[]
+  cashFlow CashFlowTransaction?
+
+  @@unique([tutorId, periodMonth, periodYear])
+}
+
+model TutorPayrollItem {
+  id           String @id @default(cuid())
+  payrollId    String
+  attendanceId String @unique
+  amount       Int
+
+  payroll    TutorPayroll @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  attendance Attendance   @relation(fields: [attendanceId], references: [id])
+}
+
+model CashFlowTransaction {
+  id               String           @id @default(cuid())
+  type             CashFlowType
+  category         CashFlowCategory
+  amount           Int
+  transactionDate  DateTime         @default(now())
+  description      String
+  registrationId   String?          @unique
+  studentPaymentId String?          @unique
+  tutorPayrollId   String?          @unique
+  createdAt        DateTime         @default(now())
+
+  registration   Registration?   @relation(fields: [registrationId], references: [id])
+  studentPayment StudentPayment? @relation(fields: [studentPaymentId], references: [id])
+  tutorPayroll   TutorPayroll?   @relation(fields: [tutorPayrollId], references: [id])
+
+  @@index([type, transactionDate])
+}
+
+model WaNotificationLog {
+  id             String           @id @default(cuid())
+  recipientPhone String
+  type           WaMessageType
+  studentId      String?
+  invoiceId      String?
+  status         WaDeliveryStatus @default(PENDING)
+  payloadPreview String?
+  errorMessage   String?
+  sentAt         DateTime?
+  createdAt      DateTime         @default(now())
+
+  student Student?        @relation(fields: [studentId], references: [id])
+  invoice StudentInvoice? @relation(fields: [invoiceId], references: [id])
+}
